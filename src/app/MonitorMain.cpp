@@ -257,6 +257,15 @@ int run(const Options& o) {
         std::cout << "  Memória: " << gpu.memoryType << "  " << (gpu.memoryBytes >> 20) << " MB\n";
         std::cout << "  Overdrive: versão " << gpu.overdriveVersion
                   << (gpu.overdriveVersion == 7 ? " (OverdriveN)" : "") << "\n";
+        // Ajuste guiado exige OverdriveN (7, Polaris/Vega) ou Overdrive8 (RDNA, via ADLX no futuro).
+        const bool supported = gpu.overdriveVersion >= 7;
+        if (!supported) {
+            std::cout << "\n  [!] GPU NÃO SUPORTADA para ajuste guiado.\n"
+                      << "      Ela usa Overdrive " << gpu.overdriveVersion
+                      << ", de uma geração anterior ao Polaris. O KTN Krypto suporta\n"
+                      << "      Radeon RX 400/500 (Polaris) em diante. Sensores desta placa ainda não são lidos.\n";
+            logLine("GPU não suportada: overdrive " + std::to_string(gpu.overdriveVersion));
+        }
         if (gpus.size() > 1) std::cout << "  (+" << gpus.size() - 1 << " GPU(s) adicionais; o M1 lê só a primeira)\n";
 
         stage("lendo faixas (capabilities)");
@@ -292,10 +301,12 @@ int run(const Options& o) {
         }
 
         nlohmann::json samplesJson = nlohmann::json::array();
-        std::cout << "\n  Núcleo     VRAM       Uso    Temp    VDDC     Potência  Fan       P(n/m)  PCIe\n";
+        if (supported) std::cout << "\n  Núcleo     VRAM       Uso    Temp    VDDC     Potência  Fan       P(n/m)  PCIe\n";
 
         stage("lendo sensores");
-        for (int n = 0; !g_stop && (opts->samples == 0 || n < opts->samples); ++n) {
+        const int maxSamples = supported ? opts->samples : 0;
+        if (!supported) std::cout << "\n(Leitura de sensores pulada: nenhum sensor disponível nesta GPU.)\n";
+        for (int n = 0; supported && !g_stop && (maxSamples == 0 || n < maxSamples); ++n) {
             const auto t = backend.readTelemetry(gpu.adapterIndex);
             const std::string fan = t.fanRpm ? fmt(t.fanRpm, " rpm") : fmt(t.fanPct, " %");
             std::printf("  %-10s %-10s %-6s %-7s %-8s %-9s %-9s %s/%s     x%s/x%s\n",
@@ -313,7 +324,7 @@ int run(const Options& o) {
         }
 
         if (!opts->reportPath.empty()) {
-            nlohmann::json report = {{"app", "KTN Krypto ktn_monitor 0.1.0"}, {"gpu", toJson(gpu)}};
+            nlohmann::json report = {{"app", "KTN Krypto ktn_monitor 0.1.0"}, {"gpu", toJson(gpu)}, {"supported", supported}};
             if (caps) {
                 report["capabilities"] = {{"core_mhz", toJson(caps->coreClockMHz)}, {"mem_mhz", toJson(caps->memClockMHz)},
                                           {"voltage_mv", toJson(caps->voltageMv)}, {"power_limit_pct", toJson(caps->powerLimitPct)},

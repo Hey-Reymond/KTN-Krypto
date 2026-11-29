@@ -61,6 +61,13 @@ GpuFamily familyFromDeviceId(uint16_t vendorId, uint16_t d) {
     // Polaris: Ellesmere/Baffin (67Cx-67Fx), Lexa (698x-699x), Polaris 20 XL "2048SP" (6FDF).
     if (inRange(d, 0x67C0, 0x67FF) || inRange(d, 0x6980, 0x699F) || d == 0x6FDF)
         return GpuFamily::Polaris;
+    // TeraScale 2: Evergreen (688x-68Fx) e Northern Islands (670x-677x), ex.: HD 6570 = 6759.
+    if (inRange(d, 0x6700, 0x677F) || inRange(d, 0x6880, 0x68FF))
+        return GpuFamily::TeraScale;
+    // GCN 1-3: Tahiti/Pitcairn/Cape Verde/Oland/Bonaire/Hawaii/Tonga/Fiji (amostra das faixas).
+    if (inRange(d, 0x6780, 0x67BF) || inRange(d, 0x6640, 0x665F) || inRange(d, 0x6600, 0x663F) ||
+        inRange(d, 0x6800, 0x683F) || inRange(d, 0x6900, 0x693F) || d == 0x7300)
+        return GpuFamily::GcnLegacy;
     // Vega 10/20.
     if (inRange(d, 0x6860, 0x687F) || inRange(d, 0x66A0, 0x66AF))
         return GpuFamily::Vega;

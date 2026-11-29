@@ -32,6 +32,9 @@ TEST(familias_amd) {
     CHECK(familyFromDeviceId(0x1002, 0x747E) == GpuFamily::Rdna3);     // RX 7800 XT
     CHECK(familyFromDeviceId(0x1002, 0x7480) == GpuFamily::Rdna3);     // RX 7600
     CHECK(familyFromDeviceId(0x1002, 0x7550) == GpuFamily::Rdna4);     // RX 9070 XT
+    CHECK(familyFromDeviceId(0x1002, 0x6759) == GpuFamily::TeraScale); // HD 6570
+    CHECK(familyFromDeviceId(0x1002, 0x6868) == GpuFamily::Vega);      // não confundir com Evergreen
+    CHECK(familyFromDeviceId(0x1002, 0x6798) == GpuFamily::GcnLegacy); // HD 7970
     CHECK(familyFromDeviceId(0x10DE, 0x6FDF) == GpuFamily::Unknown);   // não é AMD
 }
 

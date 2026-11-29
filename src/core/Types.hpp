@@ -24,7 +24,7 @@ struct Range {
 
 enum class GpuVendor { Amd, Nvidia, Unknown };
 
-enum class GpuFamily { Polaris, Vega, Rdna1, Rdna2, Rdna3, Rdna4, Unknown };
+enum class GpuFamily { TeraScale, GcnLegacy, Polaris, Vega, Rdna1, Rdna2, Rdna3, Rdna4, Unknown };
 
 // Identificação do adaptador.
 struct GpuInfo {

@@ -12,6 +12,8 @@ const char* toString(GpuVendor v) {
 
 const char* toString(GpuFamily f) {
     switch (f) {
+        case GpuFamily::TeraScale: return "TeraScale (HD 5000/6000)";
+        case GpuFamily::GcnLegacy: return "GCN 1-3 (HD 7000 / R7 / R9)";
         case GpuFamily::Polaris: return "Polaris";
         case GpuFamily::Vega: return "Vega";
         case GpuFamily::Rdna1: return "RDNA 1";
