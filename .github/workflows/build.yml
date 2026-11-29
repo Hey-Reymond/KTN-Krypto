@@ -2,7 +2,12 @@ name: build
 
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
+
+permissions:
+  contents: write   # necessário para publicar a release nas tags v*
 
 jobs:
   windows-msvc:
@@ -20,6 +25,17 @@ jobs:
         with:
           name: ktn_monitor-windows-x64
           path: build/msvc/Release/ktn_monitor.exe
+      - name: Publicar release (somente em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/msvc/Release/ktn_monitor.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "KTN Krypto $GITHUB_REF_NAME" \
+            --prerelease \
+            --notes "Build automático (MSVC, Windows x64). Rode: ktn_monitor.exe --samples 20 --report gpu-report.json"
 
   linux-core:
     runs-on: ubuntu-latest

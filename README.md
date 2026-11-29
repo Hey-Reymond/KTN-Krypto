@@ -67,7 +67,7 @@ cmake --build --preset windows-msvc
 ctest --preset windows-msvc
 ```
 
-O executável fica em `build\msvc\Release\ktn_monitor.exe`. Cada push também gera o `.exe` no GitHub Actions (aba **Actions** → artefato `ktn_monitor-windows-x64`).
+O executável fica em `build\msvc\Release\ktn_monitor.exe`. O `.exe` pronto fica na aba **[Releases](https://github.com/Hey-Reymond/KTN-Krypto/releases)**: cada tag `v*` publica uma release automaticamente pelo GitHub Actions.
 
 ## Usar o monitor (M1)
 
