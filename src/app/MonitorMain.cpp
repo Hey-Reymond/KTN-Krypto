@@ -16,7 +16,9 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
@@ -42,11 +44,79 @@ std::atomic<bool> g_stop{false};
 
 void onSignal(int) { g_stop = true; }
 
+// Texto UTF-8 de um caminho (para imprimir e logar com acentos).
+std::string utf8(const std::filesystem::path& p) {
+    const auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+
+// --- Diagnóstico: etapa atual + log em disco -------------------------------
+// Se o programa travar ou fechar sozinho, o log mostra a última etapa.
+std::atomic<const char*> g_stage{"início"};
+std::filesystem::path g_logPath;
+
+void logLine(const std::string& text) {
+    if (g_logPath.empty()) return;
+    std::ofstream out(g_logPath, std::ios::app);
+    const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+    out << buf << "  " << text << "\n";
+}
+
+void stage(const char* name) {
+    g_stage = name;
+    logLine(std::string("etapa: ") + name);
+}
+
+#if defined(_WIN32)
+// Aberto com dois cliques = este processo é o único usando o console.
+bool launchedByDoubleClick() {
+    DWORD ids[2];
+    return GetConsoleProcessList(ids, 2) == 1;
+}
+
+std::filesystem::path exeDir() {
+    wchar_t buf[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    if (n == 0 || n == MAX_PATH) return std::filesystem::current_path();
+    return std::filesystem::path(buf).parent_path();
+}
+#else
+bool launchedByDoubleClick() { return false; }
+std::filesystem::path exeDir() { return std::filesystem::current_path(); }
+#endif
+
+bool g_waitOnExit = false;
+
+void waitOnExitIfNeeded() {
+    if (!g_waitOnExit) return;
+    std::cout << "\nPressione Enter para fechar...";
+    std::cout.flush();
+    std::string dummy;
+    std::getline(std::cin, dummy);
+}
+
+#if defined(_WIN32)
+// Crash nativo (ex.: falha dentro da DLL do driver): mostra a etapa e o código
+// em vez de a janela simplesmente sumir.
+LONG WINAPI onCrash(EXCEPTION_POINTERS* info) {
+    char msg[160];
+    std::snprintf(msg, sizeof(msg), "Erro fatal 0x%08lX na etapa \"%s\"",
+                  static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode), g_stage.load());
+    std::fprintf(stderr, "\n%s\n", msg);
+    logLine(msg);
+    std::cerr << "Detalhes salvos em: " << utf8(g_logPath) << "\n";
+    waitOnExitIfNeeded();
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
 struct Options {
     int intervalMs = 500;
     int samples = 0;   // 0 = infinito
-    std::string csvPath;
-    std::string reportPath;
+    std::filesystem::path csvPath;
+    std::filesystem::path reportPath;
 };
 
 void printUsage() {
@@ -155,25 +225,24 @@ bool handleWatchdog(Watchdog& wd) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-#if defined(_WIN32)
-    SetConsoleOutputCP(CP_UTF8);
-#endif
-    const auto opts = parseArgs(argc, argv);
-    if (!opts) return 1;
-
-    std::signal(SIGINT, onSignal);
-
+int run(const Options& o) {
+    const Options* opts = &o;
     try {
         std::cout << "KTN Krypto — monitor (M1)\n\n";
+
+        stage("watchdog");
 
         Watchdog watchdog(Watchdog::defaultDataDir() / "state.json");
         handleWatchdog(watchdog);
 
+        stage("carregando driver AMD (ADL)");
         auto selection = selectBackend();
         if (!selection.backend) {
             std::cerr << "\nNenhum backend de GPU disponível:\n";
-            for (const auto& a : selection.attempts) std::cerr << "  - " << a << "\n";
+            for (const auto& a : selection.attempts) {
+                std::cerr << "  - " << a << "\n";
+                logLine("backend falhou: " + a);
+            }
             return 2;
         }
         auto& backend = *selection.backend;
@@ -190,6 +259,7 @@ int main(int argc, char** argv) {
                   << (gpu.overdriveVersion == 7 ? " (OverdriveN)" : "") << "\n";
         if (gpus.size() > 1) std::cout << "  (+" << gpus.size() - 1 << " GPU(s) adicionais; o M1 lê só a primeira)\n";
 
+        stage("lendo faixas (capabilities)");
         const auto caps = backend.capabilities(gpu.adapterIndex);
         std::cout << "\nFaixas permitidas pelo driver:\n";
         if (caps) {
@@ -203,6 +273,7 @@ int main(int argc, char** argv) {
             std::cout << "  (não disponível para esta GPU)\n";
         }
 
+        stage("lendo ajuste aplicado");
         const auto profile = backend.appliedProfile(gpu.adapterIndex);
         std::cout << "\nAjuste aplicado agora:\n";
         if (profile) {
@@ -217,12 +288,13 @@ int main(int argc, char** argv) {
         std::optional<TelemetryCsv> csv;
         if (!opts->csvPath.empty()) {
             csv.emplace(opts->csvPath);
-            if (!csv->isOpen()) std::cerr << "Aviso: não foi possível abrir " << opts->csvPath << "\n";
+            if (!csv->isOpen()) std::cerr << "Aviso: não foi possível abrir " << utf8(opts->csvPath) << "\n";
         }
 
         nlohmann::json samplesJson = nlohmann::json::array();
         std::cout << "\n  Núcleo     VRAM       Uso    Temp    VDDC     Potência  Fan       P(n/m)  PCIe\n";
 
+        stage("lendo sensores");
         for (int n = 0; !g_stop && (opts->samples == 0 || n < opts->samples); ++n) {
             const auto t = backend.readTelemetry(gpu.adapterIndex);
             const std::string fan = t.fanRpm ? fmt(t.fanRpm, " rpm") : fmt(t.fanPct, " %");
@@ -256,11 +328,43 @@ int main(int argc, char** argv) {
             }
             report["samples"] = samplesJson;
             std::ofstream(opts->reportPath) << report.dump(2);
-            std::cout << "\nRelatório salvo em " << opts->reportPath << "\n";
+            std::cout << "\nRelatório salvo em " << utf8(opts->reportPath) << "\n";
+            logLine("relatório salvo: " + utf8(opts->reportPath));
         }
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "\nErro: " << e.what() << "\n";
+        logLine(std::string("erro: ") + e.what());
         return 3;
     }
+}
+
+int main(int argc, char** argv) {
+#if defined(_WIN32)
+    SetConsoleOutputCP(CP_UTF8);
+    SetUnhandledExceptionFilter(onCrash);
+#endif
+    std::error_code ec;
+    std::filesystem::create_directories(Watchdog::defaultDataDir(), ec);
+    g_logPath = Watchdog::defaultDataDir() / "monitor.log";
+
+    auto opts = parseArgs(argc, argv);
+    if (!opts) return 1;
+
+    // Aberto com dois cliques: roda 20 amostras, salva o relatório ao lado do
+    // .exe e espera o Enter, para a janela não sumir.
+    if (argc == 1 && launchedByDoubleClick()) {
+        g_waitOnExit = true;
+        opts->samples = 20;
+        opts->reportPath = exeDir() / "gpu-report.json";
+    }
+
+    std::signal(SIGINT, onSignal);
+    logLine("---- ktn_monitor 0.1.0 iniciado ----");
+
+    const int code = run(*opts);
+    logLine("encerrado com código " + std::to_string(code));
+    if (code != 0) std::cout << "\nLog de diagnóstico: " << utf8(g_logPath) << "\n";
+    waitOnExitIfNeeded();
+    return code;
 }
