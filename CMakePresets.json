@@ -3,8 +3,7 @@
   "configurePresets": [
     {
       "name": "windows-msvc",
-      "displayName": "Windows (Visual Studio 2022, x64)",
-      "generator": "Visual Studio 17 2022",
+      "displayName": "Windows (Visual Studio 2022 ou mais novo, x64)",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/msvc",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }

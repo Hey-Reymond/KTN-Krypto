@@ -59,7 +59,7 @@ cmake/         toolchain MinGW para compilação cruzada
 
 ## Compilar no Windows (Visual Studio 2022)
 
-Requisitos: Visual Studio 2022 com "Desenvolvimento para desktop com C++", CMake 3.21+ e Git. As dependências (nlohmann/json e headers do ADL SDK) são baixadas automaticamente.
+Requisitos: Visual Studio 2022 (ou mais novo) com "Desenvolvimento para desktop com C++", CMake 3.21+ e Git. As dependências (nlohmann/json e headers do ADL SDK) são baixadas automaticamente.
 
 ```powershell
 cmake --preset windows-msvc
