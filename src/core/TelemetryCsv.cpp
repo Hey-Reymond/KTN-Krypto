@@ -44,7 +44,7 @@ TelemetryCsv::TelemetryCsv(const std::filesystem::path& file) {
 std::string TelemetryCsv::header() {
     return "timestamp,core_mhz,mem_mhz,load_pct,temp_c,hotspot_c,mem_temp_c,vrm_temp_c,"
            "vddc_mv,power_w,fan_rpm,fan_pct,core_level,mem_level,pcie_lanes,pcie_max_lanes,"
-           "vram_used_mb,mem_errors";
+           "vram_used_mb,mem_errors,effective_mhz,psu_12v";
 }
 
 std::string TelemetryCsv::row(const GpuTelemetry& t) {
@@ -68,6 +68,8 @@ std::string TelemetryCsv::row(const GpuTelemetry& t) {
     cell(os, t.pcieMaxLanes);
     cell(os, t.vramUsedMB);
     cell(os, t.memoryErrors);
+    cell(os, t.effectiveClockMHz);
+    cell(os, t.psu12V);
     return os.str();
 }
 

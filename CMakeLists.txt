@@ -49,11 +49,17 @@ add_library(ktn_core STATIC
     src/core/PciIds.cpp
     src/core/TelemetryCsv.cpp
     src/watchdog/Watchdog.cpp
+    src/watchdog/CrashEvents.cpp
+    src/sensors/Hwinfo.cpp
     src/backends/BackendFactory.cpp
 )
 
 if(WIN32)
-    target_sources(ktn_core PRIVATE src/backends/adl/AdlBackend.cpp)
+    target_sources(ktn_core PRIVATE
+        src/backends/adl/AdlBackend.cpp
+        src/watchdog/CrashEventsWin.cpp
+        src/sensors/HwinfoWin.cpp)
+    target_link_libraries(ktn_core PUBLIC wevtapi)
     target_include_directories(ktn_core PRIVATE ${KTN_ADL_INCLUDE_DIR})
     target_compile_definitions(ktn_core PUBLIC KTN_HAS_ADL=1 WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()

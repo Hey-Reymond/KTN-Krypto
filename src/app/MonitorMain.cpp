@@ -30,6 +30,8 @@
 #include "backends/BackendFactory.hpp"
 #include "core/TelemetryCsv.hpp"
 #include "core/Types.hpp"
+#include "sensors/Hwinfo.hpp"
+#include "watchdog/CrashEvents.hpp"
 #include "watchdog/Watchdog.hpp"
 
 #if defined(_WIN32)
@@ -188,7 +190,10 @@ nlohmann::json toJson(const GpuTelemetry& t) {
             {"fan_rpm", opt(t.fanRpm)}, {"fan_pct", opt(t.fanPct)},
             {"core_level", opt(t.currentCoreLevel)}, {"mem_level", opt(t.currentMemLevel)},
             {"pcie_lanes", opt(t.pcieLanes)}, {"pcie_max_lanes", opt(t.pcieMaxLanes)},
-            {"vram_used_mb", opt(t.vramUsedMB)}};
+            {"vram_used_mb", opt(t.vramUsedMB)}, {"hotspot_c", opt(t.hotspotC)},
+            {"mem_temp_c", opt(t.memTemperatureC)}, {"vrm_temp_c", opt(t.vrmTemperatureC)},
+            {"effective_mhz", opt(t.effectiveClockMHz)}, {"mem_errors", opt(t.memoryErrors)},
+            {"psu_12v", opt(t.psu12V)}};
 }
 
 nlohmann::json levelsJson(const std::vector<PerfLevel>& levels) {
@@ -205,6 +210,36 @@ void printLevels(const char* title, const std::vector<PerfLevel>& levels) {
         std::printf("    P%d  %5d MHz  %5d mV%s\n", l.index, l.clockMHz, l.voltageMv, l.enabled ? "" : "  (desativado)");
 }
 
+int64_t nowUnix() {
+    using namespace std::chrono;
+    return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+}
+
+std::string localTimeText(int64_t unix) {
+    const auto t = static_cast<std::time_t>(unix);
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%d/%m/%Y %H:%M:%S", std::localtime(&t));
+    return buf;
+}
+
+void printEvents(const std::vector<CrashEvent>& events, size_t maxShown) {
+    const size_t start = events.size() > maxShown ? events.size() - maxShown : 0;
+    for (size_t i = start; i < events.size(); ++i) {
+        const auto& e = events[i];
+        std::cout << "    " << localTimeText(e.timeUnix) << "  " << describe(e.kind);
+        if (!e.detail.empty() && e.kind == CrashEventKind::DriverTimeout) std::cout << " [" << e.detail << "]";
+        std::cout << "\n";
+    }
+}
+
+nlohmann::json eventsJson(const std::vector<CrashEvent>& events) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& e : events)
+        arr.push_back({{"time_utc", toIsoUtc(e.timeUnix)}, {"kind", describe(e.kind)},
+                       {"provider", e.provider}, {"event_id", e.eventId}, {"detail", e.detail}});
+    return arr;
+}
+
 // Exibe o resultado do watchdog. Retorna false se o usuário precisa agir antes.
 bool handleWatchdog(Watchdog& wd) {
     const auto report = wd.checkOnStartup();
@@ -214,8 +249,19 @@ bool handleWatchdog(Watchdog& wd) {
             return true;
         case StartupAction::RecoverAfterCrash:
         case StartupAction::StateCorrupted:
-            std::cout << "\n[watchdog] ATENÇÃO: " << report.message << "\n"
-                      << "Depois de restaurar, pressione Enter para confirmar...";
+            std::cout << "\n[watchdog] ATENÇÃO: " << report.message << "\n";
+            if (report.action == StartupAction::RecoverAfterCrash && report.previous.startedAtUnix > 0) {
+                std::string err;
+                const auto events = queryCrashEvents(report.previous.startedAtUnix - 60, err);
+                if (!events.empty()) {
+                    std::cout << "  O Windows registrou durante o teste:\n";
+                    printEvents(events, 5);
+                    for (const auto& e : events) logLine(std::string("crash no teste: ") + describe(e.kind));
+                } else {
+                    std::cout << "  Nenhum TDR/tela azul registrado: provavelmente o app foi fechado à força.\n";
+                }
+            }
+            std::cout << "Depois de restaurar, pressione Enter para confirmar...";
             std::cin.get();
             wd.acknowledgeRecovery();
             return true;
@@ -234,6 +280,25 @@ int run(const Options& o) {
 
         Watchdog watchdog(Watchdog::defaultDataDir() / "state.json");
         handleWatchdog(watchdog);
+
+        stage("lendo Log de Eventos");
+        std::string eventsError;
+        const auto recentCrashes = queryCrashEvents(nowUnix() - 7 * 86400, eventsError);
+        if (eventsError.empty()) {
+            std::cout << "[eventos] Crashes nos últimos 7 dias: " << recentCrashes.size() << "\n";
+            printEvents(recentCrashes, 5);
+        } else {
+            std::cout << "[eventos] " << eventsError << "\n";
+            logLine("eventos: " + eventsError);
+        }
+
+        stage("conectando ao HWiNFO");
+        HwinfoSource hwinfo;
+        std::string hwinfoError;
+        const bool hwinfoOk = hwinfo.open(hwinfoError);
+        std::cout << "[hwinfo] " << (hwinfoOk ? std::string("conectado (sensores extras: hotspot, VRAM, erros de memória, +12 V)")
+                                              : hwinfoError) << "\n";
+        if (!hwinfoOk) logLine("hwinfo: " + hwinfoError);
 
         stage("carregando driver AMD (ADL)");
         auto selection = selectBackend();
@@ -301,18 +366,24 @@ int run(const Options& o) {
         }
 
         nlohmann::json samplesJson = nlohmann::json::array();
-        if (supported) std::cout << "\n  Núcleo     VRAM       Uso    Temp    VDDC     Potência  Fan       P(n/m)  PCIe\n";
+        if (supported) std::cout << "\n  Núcleo     VRAM       Uso    Temp    Hotspot  VDDC     Potência  Fan       ErrVRAM  P(n/m)  PCIe\n";
 
         stage("lendo sensores");
         const int maxSamples = supported ? opts->samples : 0;
         if (!supported) std::cout << "\n(Leitura de sensores pulada: nenhum sensor disponível nesta GPU.)\n";
         for (int n = 0; supported && !g_stop && (maxSamples == 0 || n < maxSamples); ++n) {
-            const auto t = backend.readTelemetry(gpu.adapterIndex);
+            auto t = backend.readTelemetry(gpu.adapterIndex);
+            if (hwinfoOk) {
+                std::string err;
+                if (const auto snap = hwinfo.read(err)) enrichTelemetry(*snap, t, 0);
+            }
             const std::string fan = t.fanRpm ? fmt(t.fanRpm, " rpm") : fmt(t.fanPct, " %");
-            std::printf("  %-10s %-10s %-6s %-7s %-8s %-9s %-9s %s/%s     x%s/x%s\n",
+            std::printf("  %-10s %-10s %-6s %-7s %-8s %-8s %-9s %-9s %-8s %s/%s     x%s/x%s\n",
                         fmt(t.coreClockMHz, " MHz").c_str(), fmt(t.memClockMHz, " MHz").c_str(),
                         fmt(t.gpuLoadPct, "%").c_str(), fmt(t.temperatureC, "°C").c_str(),
+                        fmt(t.hotspotC, "°C").c_str(),
                         fmt(t.coreVoltageMv, " mV").c_str(), fmt(t.powerW, " W", 1).c_str(), fan.c_str(),
+                        fmt(t.memoryErrors, "").c_str(),
                         fmt(t.currentCoreLevel, "").c_str(), fmt(t.currentMemLevel, "").c_str(),
                         fmt(t.pcieLanes, "").c_str(), fmt(t.pcieMaxLanes, "").c_str());
             std::fflush(stdout);
@@ -338,6 +409,8 @@ int run(const Options& o) {
                                              {"memory_timing_level", opt(profile->memoryTimingLevel)}};
             }
             report["samples"] = samplesJson;
+            report["hwinfo"] = hwinfoOk ? nlohmann::json("conectado") : nlohmann::json(hwinfoError);
+            report["crash_events_7d"] = eventsError.empty() ? eventsJson(recentCrashes) : nlohmann::json(eventsError);
             std::ofstream(opts->reportPath) << report.dump(2);
             std::cout << "\nRelatório salvo em " << utf8(opts->reportPath) << "\n";
             logLine("relatório salvo: " + utf8(opts->reportPath));

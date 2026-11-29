@@ -3,6 +3,8 @@ add_executable(ktn_tests
     WatchdogTests.cpp
     PciIdsTests.cpp
     TelemetryCsvTests.cpp
+    CrashEventsTests.cpp
+    HwinfoTests.cpp
 )
 target_link_libraries(ktn_tests PRIVATE ktn_core)
 

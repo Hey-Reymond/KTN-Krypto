@@ -80,6 +80,7 @@ struct GpuProfile {
 struct GpuTelemetry {
     std::chrono::system_clock::time_point timestamp{};
     std::optional<double> coreClockMHz;
+    std::optional<double> effectiveClockMHz;   // RDNA; base do detector de clock stretching
     std::optional<double> memClockMHz;
     std::optional<double> gpuLoadPct;
     std::optional<double> temperatureC;
@@ -96,6 +97,7 @@ struct GpuTelemetry {
     std::optional<int> pcieMaxLanes;
     std::optional<int> vramUsedMB;
     std::optional<uint64_t> memoryErrors;   // EDC/ECC, quando alguma fonte expuser
+    std::optional<double> psu12V;           // trilho de 12 V (sensor da placa-mãe, via HWiNFO)
 };
 
 enum class Verdict { Stable, Unstable, NoRealGain, Inconclusive };
