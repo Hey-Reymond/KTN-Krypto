@@ -175,8 +175,16 @@ bool AdlBackend::initialize(std::string& error) {
     // A ADL lista um adaptador lógico por saída de vídeo; agrupamos pela
     // posição no barramento PCI para ter uma entrada por GPU física.
     std::set<int> seenBuses;
+    std::string seen;   // descrição dos adaptadores, para diagnóstico se nenhum servir
     for (const auto& a : infos) {
-        if (a.iBusNumber < 0 || a.iVendorID != 0x1002) continue;
+        seen += "\n      [" + std::to_string(a.iAdapterIndex) + "] bus=" + std::to_string(a.iBusNumber) +
+                " vendor=" + std::to_string(a.iVendorID) + " \"" + a.strAdapterName + "\" " + a.strPNPString;
+
+        // A ADL informa o vendor da AMD como o número DECIMAL 1002 (não 0x1002).
+        // Preferimos o ID lido da string PNP, que é hexadecimal de verdade.
+        const auto pnp = parsePnpString(a.strPNPString);
+        const bool isAmd = pnp ? pnp->vendorId == 0x1002 : (a.iVendorID == 1002 || a.iVendorID == 0x1002);
+        if (a.iBusNumber < 0 || !isAmd) continue;
         if (!seenBuses.insert(a.iBusNumber).second) continue;
 
         GpuInfo g;
@@ -222,7 +230,7 @@ bool AdlBackend::initialize(std::string& error) {
     }
 
     if (d.gpus.empty()) {
-        error = "nenhuma GPU AMD física encontrada";
+        error = "nenhuma GPU AMD física encontrada. Adaptadores vistos pela ADL:" + seen;
         return false;
     }
     return true;
