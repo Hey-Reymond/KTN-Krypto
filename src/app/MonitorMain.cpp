@@ -399,7 +399,7 @@ int run(const Options& o) {
         if (haveGpu && !supported) std::cout << "\n(Sensores da GPU pulados: nenhum disponível nesta placa.)\n";
         std::cout << "\n";
         if (supported) std::cout << "  Núcleo    VRAM      Uso   Temp   Hotspot VDDC     Potência ErrVRAM";
-        if (sysOk) std::cout << (supported ? " | " : "  ") << "CPU   Núcleo+     RAM   Disco";
+        if (sysOk) std::cout << (supported ? " | " : "  ") << "CPU   Núcleo+     Clock     RAM   Disco";
         std::cout << "\n";
 
         stage("lendo sensores");
@@ -433,12 +433,12 @@ int run(const Options& o) {
                 const std::string busiest = core < 0 ? std::string("--")
                                                      : fmt(s.busiestCorePct(), "%") + " (#" + std::to_string(core) + ")";
                 char buf[96];
-                std::snprintf(buf, sizeof(buf), "%s%-5s %-11s %-5s %-5s", supported ? " | " : "",
-                              fmt(s.cpuTotalPct, "%").c_str(), busiest.c_str(), fmt(s.ramUsedPct, "%").c_str(),
-                              fmt(s.diskActivePct, "%").c_str());
+                std::snprintf(buf, sizeof(buf), "%s%-5s %-11s %-9s %-5s %-5s", supported ? " | " : "",
+                              fmt(s.cpuTotalPct, "%").c_str(), busiest.c_str(), fmt(s.cpuClockMHz, " MHz").c_str(),
+                              fmt(s.ramUsedPct, "%").c_str(), fmt(s.diskActivePct, "%").c_str());
                 line += buf;
-                if (n > 0) sysSamples.push_back(s);   // a 1ª leitura do PDH não tem uso de CPU
-                if (!opts->reportPath.empty() && systemJson.size() < 20 && n > 0)
+                sysSamples.push_back(s);
+                if (!opts->reportPath.empty() && systemJson.size() < 20)
                     systemJson.push_back({{"cpu_pct", opt(s.cpuTotalPct)}, {"busiest_core", core},
                                           {"busiest_core_pct", opt(s.busiestCorePct())}, {"cores_pct", s.corePct},
                                           {"cpu_mhz", opt(s.cpuClockMHz)}, {"cpu_temp_c", opt(s.cpuTemperatureC)},

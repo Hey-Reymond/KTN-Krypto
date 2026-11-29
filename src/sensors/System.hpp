@@ -25,7 +25,7 @@ struct SystemTelemetry {
     std::chrono::system_clock::time_point timestamp{};
     std::optional<double> cpuTotalPct;
     std::vector<double> corePct;            // por núcleo lógico, na ordem do Windows
-    std::optional<double> cpuClockMHz;      // clock efetivo médio (HWiNFO)
+    std::optional<double> cpuClockMHz;      // clock médio real (PDH; HWiNFO só se faltar)
     std::optional<double> cpuTemperatureC;  // HWiNFO
     std::optional<bool> cpuThermalThrottling;
     std::optional<double> ramTotalMB;
@@ -64,7 +64,7 @@ public:
 
     bool open(std::string& error);
     CpuInfo cpuInfo() const;
-    SystemTelemetry read();   // a primeira leitura após open() pode vir sem uso de CPU
+    SystemTelemetry read();   // espera no mínimo 250 ms entre coletas para o uso ser confiável
 
 private:
     struct Impl;

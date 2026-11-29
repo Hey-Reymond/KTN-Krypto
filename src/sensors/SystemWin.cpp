@@ -5,6 +5,8 @@
 #include <pdhmsg.h>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <vector>
 
 #include "sensors/System.hpp"
@@ -95,7 +97,9 @@ struct SystemMonitor::Impl {
     PDH_HCOUNTER diskQueue = nullptr;    // \PhysicalDisk(_Total)\Avg. Disk Queue Length
     PDH_HCOUNTER pagesInput = nullptr;   // \Memory\Pages Input/sec
     PDH_HCOUNTER committed = nullptr;    // \Memory\% Committed Bytes In Use
+    PDH_HCOUNTER performance = nullptr;  // \Processor Information(_Total)\% Processor Performance
     CpuInfo cpu;
+    std::chrono::steady_clock::time_point lastCollect{};
 
     ~Impl() { if (query) PdhCloseQuery(query); }
 
@@ -124,12 +128,16 @@ bool SystemMonitor::open(std::string& error) {
     d.diskQueue = d.add(L"\\PhysicalDisk(_Total)\\Avg. Disk Queue Length");
     d.pagesInput = d.add(L"\\Memory\\Pages Input/sec");
     d.committed = d.add(L"\\Memory\\% Committed Bytes In Use");
+    // Clock real da CPU sem driver: "% Processor Performance" x clock base
+    // (mesma conta do Gerenciador de Tarefas; passa de 100% com turbo).
+    d.performance = d.add(L"\\Processor Information(_Total)\\% Processor Performance");
 
     if (!d.cores) {
         error = "contadores de CPU indisponíveis (contadores de desempenho do Windows desativados?)";
         return false;
     }
     PdhCollectQueryData(d.query);   // contadores de taxa precisam de duas coletas
+    d.lastCollect = std::chrono::steady_clock::now();
     return true;
 }
 
@@ -140,7 +148,14 @@ SystemTelemetry SystemMonitor::read() {
     SystemTelemetry t;
     t.timestamp = std::chrono::system_clock::now();
 
+    // Uso é medido entre duas coletas: com intervalo curto demais o valor é ruído
+    // (ex.: 100% num núcleo logo após abrir). Garante pelo menos 250 ms.
+    constexpr auto kMinInterval = std::chrono::milliseconds(250);
+    const auto elapsed = std::chrono::steady_clock::now() - d.lastCollect;
+    if (elapsed < kMinInterval) std::this_thread::sleep_for(kMinInterval - elapsed);
+
     if (d.query && PdhCollectQueryData(d.query) == ERROR_SUCCESS) {
+        d.lastCollect = std::chrono::steady_clock::now();
         const auto usage = parseCoreInstances(readArray(d.cores));
         t.cpuTotalPct = usage.total;
         t.corePct = usage.cores;
@@ -148,6 +163,8 @@ SystemTelemetry SystemMonitor::read() {
         t.diskQueueLength = readSingle(d.diskQueue);
         t.hardFaultsPerSec = readSingle(d.pagesInput);
         t.commitUsedPct = readSingle(d.committed);
+        if (const auto perf = readSingle(d.performance); perf && *perf > 0 && d.cpu.baseClockMHz)
+            t.cpuClockMHz = *perf / 100.0 * *d.cpu.baseClockMHz;
     }
 
     MEMORYSTATUSEX mem{};
