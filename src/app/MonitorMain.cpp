@@ -1,0 +1,266 @@
+// KTN Krypto — M1: monitor de console.
+//
+// Objetivo do M1: provar, na GPU real, o que a API do driver entrega
+// (clocks, tensões, faixas, sensores) antes de construir a interface.
+//
+// Uso:
+//   ktn_monitor                      monitora a cada 500 ms até Ctrl+C
+//   ktn_monitor --interval 1000      intervalo em ms
+//   ktn_monitor --samples 20         para depois de N amostras
+//   ktn_monitor --csv log.csv        grava as amostras em CSV
+//   ktn_monitor --report gpu.json    grava um relatório (info, faixas, perfil, amostras)
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <thread>
+
+#include <nlohmann/json.hpp>
+
+#include "backends/BackendFactory.hpp"
+#include "core/TelemetryCsv.hpp"
+#include "core/Types.hpp"
+#include "watchdog/Watchdog.hpp"
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+using namespace ktn;
+
+namespace {
+
+std::atomic<bool> g_stop{false};
+
+void onSignal(int) { g_stop = true; }
+
+struct Options {
+    int intervalMs = 500;
+    int samples = 0;   // 0 = infinito
+    std::string csvPath;
+    std::string reportPath;
+};
+
+void printUsage() {
+    std::cout << "Uso: ktn_monitor [--interval ms] [--samples N] [--csv arquivo.csv] [--report arquivo.json]\n";
+}
+
+std::optional<Options> parseArgs(int argc, char** argv) {
+    Options o;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto next = [&]() -> std::optional<std::string> {
+            if (i + 1 >= argc) return std::nullopt;
+            return std::string(argv[++i]);
+        };
+        if (a == "--help" || a == "-h") { printUsage(); return std::nullopt; }
+        auto v = next();
+        if (!v) { std::cerr << "Falta o valor de " << a << "\n"; return std::nullopt; }
+        try {
+            if (a == "--interval") o.intervalMs = std::max(100, std::stoi(*v));
+            else if (a == "--samples") o.samples = std::max(0, std::stoi(*v));
+            else if (a == "--csv") o.csvPath = *v;
+            else if (a == "--report") o.reportPath = *v;
+            else { std::cerr << "Opção desconhecida: " << a << "\n"; printUsage(); return std::nullopt; }
+        } catch (const std::exception&) {
+            std::cerr << "Valor inválido para " << a << ": " << *v << "\n";
+            return std::nullopt;
+        }
+    }
+    return o;
+}
+
+template <typename T>
+std::string fmt(const std::optional<T>& v, const char* unit, int decimals = 0) {
+    if (!v) return "--";
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%.*f%s", decimals, static_cast<double>(*v), unit);
+    return buf;
+}
+
+std::string hex(uint32_t v, int width) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%0*X", width, v);
+    return buf;
+}
+
+std::string rangeText(const Range& r, const char* unit) {
+    if (!r.valid()) return "não suportado";
+    return std::to_string(r.min) + " a " + std::to_string(r.max) + unit + " (passo " + std::to_string(r.step) + ")";
+}
+
+template <typename T>
+nlohmann::json opt(const std::optional<T>& v) { return v ? nlohmann::json(*v) : nlohmann::json(nullptr); }
+
+nlohmann::json toJson(const Range& r) { return {{"min", r.min}, {"max", r.max}, {"step", r.step}}; }
+
+nlohmann::json toJson(const GpuInfo& g) {
+    return {{"name", g.name}, {"vendor", toString(g.vendor)}, {"family", toString(g.family)},
+            {"pci_vendor_id", hex(g.pciVendorId, 4)}, {"pci_device_id", hex(g.pciDeviceId, 4)},
+            {"pci_subsystem_id", hex(g.pciSubsystemId, 8)}, {"pci_revision", hex(g.pciRevision, 2)},
+            {"bus", g.busNumber}, {"memory_type", g.memoryType}, {"memory_bytes", g.memoryBytes},
+            {"compute_units", opt(g.computeUnits)}, {"shaders", opt(g.shaders)},
+            {"overdrive_version", g.overdriveVersion}, {"backend", g.backendName}};
+}
+
+nlohmann::json toJson(const GpuTelemetry& t) {
+    return {{"core_mhz", opt(t.coreClockMHz)}, {"mem_mhz", opt(t.memClockMHz)},
+            {"load_pct", opt(t.gpuLoadPct)}, {"temp_c", opt(t.temperatureC)},
+            {"vddc_mv", opt(t.coreVoltageMv)}, {"power_w", opt(t.powerW)},
+            {"fan_rpm", opt(t.fanRpm)}, {"fan_pct", opt(t.fanPct)},
+            {"core_level", opt(t.currentCoreLevel)}, {"mem_level", opt(t.currentMemLevel)},
+            {"pcie_lanes", opt(t.pcieLanes)}, {"pcie_max_lanes", opt(t.pcieMaxLanes)},
+            {"vram_used_mb", opt(t.vramUsedMB)}};
+}
+
+nlohmann::json levelsJson(const std::vector<PerfLevel>& levels) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& l : levels)
+        arr.push_back({{"index", l.index}, {"mhz", l.clockMHz}, {"mv", l.voltageMv}, {"enabled", l.enabled}});
+    return arr;
+}
+
+void printLevels(const char* title, const std::vector<PerfLevel>& levels) {
+    std::cout << "  " << title << ":\n";
+    if (levels.empty()) { std::cout << "    (não disponível)\n"; return; }
+    for (const auto& l : levels)
+        std::printf("    P%d  %5d MHz  %5d mV%s\n", l.index, l.clockMHz, l.voltageMv, l.enabled ? "" : "  (desativado)");
+}
+
+// Exibe o resultado do watchdog. Retorna false se o usuário precisa agir antes.
+bool handleWatchdog(Watchdog& wd) {
+    const auto report = wd.checkOnStartup();
+    switch (report.action) {
+        case StartupAction::CleanStart:
+            std::cout << "[watchdog] " << report.message << "\n";
+            return true;
+        case StartupAction::RecoverAfterCrash:
+        case StartupAction::StateCorrupted:
+            std::cout << "\n[watchdog] ATENÇÃO: " << report.message << "\n"
+                      << "Depois de restaurar, pressione Enter para confirmar...";
+            std::cin.get();
+            wd.acknowledgeRecovery();
+            return true;
+    }
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+#if defined(_WIN32)
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+    const auto opts = parseArgs(argc, argv);
+    if (!opts) return 1;
+
+    std::signal(SIGINT, onSignal);
+
+    try {
+        std::cout << "KTN Krypto — monitor (M1)\n\n";
+
+        Watchdog watchdog(Watchdog::defaultDataDir() / "state.json");
+        handleWatchdog(watchdog);
+
+        auto selection = selectBackend();
+        if (!selection.backend) {
+            std::cerr << "\nNenhum backend de GPU disponível:\n";
+            for (const auto& a : selection.attempts) std::cerr << "  - " << a << "\n";
+            return 2;
+        }
+        auto& backend = *selection.backend;
+        const auto gpus = backend.adapters();
+        const auto& gpu = gpus.front();
+
+        std::cout << "\nBackend: " << backend.name() << "\n";
+        std::cout << "GPU: " << gpu.name << " (" << toString(gpu.family) << ")\n";
+        std::cout << "  PCI " << hex(gpu.pciVendorId, 4) << ":" << hex(gpu.pciDeviceId, 4)
+                  << "  subsistema " << hex(gpu.pciSubsystemId, 8) << "  rev " << hex(gpu.pciRevision, 2) << "\n";
+        std::cout << "  Shaders: " << fmt(gpu.shaders, "") << "  CUs: " << fmt(gpu.computeUnits, "") << "\n";
+        std::cout << "  Memória: " << gpu.memoryType << "  " << (gpu.memoryBytes >> 20) << " MB\n";
+        std::cout << "  Overdrive: versão " << gpu.overdriveVersion
+                  << (gpu.overdriveVersion == 7 ? " (OverdriveN)" : "") << "\n";
+        if (gpus.size() > 1) std::cout << "  (+" << gpus.size() - 1 << " GPU(s) adicionais; o M1 lê só a primeira)\n";
+
+        const auto caps = backend.capabilities(gpu.adapterIndex);
+        std::cout << "\nFaixas permitidas pelo driver:\n";
+        if (caps) {
+            std::cout << "  Clock do núcleo: " << rangeText(caps->coreClockMHz, " MHz") << "\n"
+                      << "  Clock da VRAM:   " << rangeText(caps->memClockMHz, " MHz") << "\n"
+                      << "  Tensão:          " << rangeText(caps->voltageMv, " mV") << "\n"
+                      << "  Power limit:     " << rangeText(caps->powerLimitPct, " %") << "\n"
+                      << "  Temp. máxima:    " << rangeText(caps->maxOperatingTempC, " °C") << "\n"
+                      << "  Timing da VRAM:  " << (caps->memoryTimingSupported ? "ajustável" : "não suportado") << "\n";
+        } else {
+            std::cout << "  (não disponível para esta GPU)\n";
+        }
+
+        const auto profile = backend.appliedProfile(gpu.adapterIndex);
+        std::cout << "\nAjuste aplicado agora:\n";
+        if (profile) {
+            printLevels("Núcleo", profile->coreLevels);
+            printLevels("VRAM", profile->memLevels);
+            std::cout << "  Power limit: " << fmt(profile->powerLimitPct, " %") << "\n"
+                      << "  Timing da VRAM: " << fmt(profile->memoryTimingLevel, "") << "\n";
+        } else {
+            std::cout << "  (não disponível)\n";
+        }
+
+        std::optional<TelemetryCsv> csv;
+        if (!opts->csvPath.empty()) {
+            csv.emplace(opts->csvPath);
+            if (!csv->isOpen()) std::cerr << "Aviso: não foi possível abrir " << opts->csvPath << "\n";
+        }
+
+        nlohmann::json samplesJson = nlohmann::json::array();
+        std::cout << "\n  Núcleo     VRAM       Uso    Temp    VDDC     Potência  Fan       P(n/m)  PCIe\n";
+
+        for (int n = 0; !g_stop && (opts->samples == 0 || n < opts->samples); ++n) {
+            const auto t = backend.readTelemetry(gpu.adapterIndex);
+            const std::string fan = t.fanRpm ? fmt(t.fanRpm, " rpm") : fmt(t.fanPct, " %");
+            std::printf("  %-10s %-10s %-6s %-7s %-8s %-9s %-9s %s/%s     x%s/x%s\n",
+                        fmt(t.coreClockMHz, " MHz").c_str(), fmt(t.memClockMHz, " MHz").c_str(),
+                        fmt(t.gpuLoadPct, "%").c_str(), fmt(t.temperatureC, "°C").c_str(),
+                        fmt(t.coreVoltageMv, " mV").c_str(), fmt(t.powerW, " W", 1).c_str(), fan.c_str(),
+                        fmt(t.currentCoreLevel, "").c_str(), fmt(t.currentMemLevel, "").c_str(),
+                        fmt(t.pcieLanes, "").c_str(), fmt(t.pcieMaxLanes, "").c_str());
+            std::fflush(stdout);
+
+            if (csv) csv->write(t);
+            if (!opts->reportPath.empty() && samplesJson.size() < 20) samplesJson.push_back(toJson(t));
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(opts->intervalMs));
+        }
+
+        if (!opts->reportPath.empty()) {
+            nlohmann::json report = {{"app", "KTN Krypto ktn_monitor 0.1.0"}, {"gpu", toJson(gpu)}};
+            if (caps) {
+                report["capabilities"] = {{"core_mhz", toJson(caps->coreClockMHz)}, {"mem_mhz", toJson(caps->memClockMHz)},
+                                          {"voltage_mv", toJson(caps->voltageMv)}, {"power_limit_pct", toJson(caps->powerLimitPct)},
+                                          {"fan_speed", toJson(caps->fanSpeed)}, {"max_temp_c", toJson(caps->maxOperatingTempC)},
+                                          {"memory_timing_supported", caps->memoryTimingSupported}};
+            }
+            if (profile) {
+                report["applied_profile"] = {{"core_levels", levelsJson(profile->coreLevels)},
+                                             {"mem_levels", levelsJson(profile->memLevels)},
+                                             {"power_limit_pct", opt(profile->powerLimitPct)},
+                                             {"memory_timing_level", opt(profile->memoryTimingLevel)}};
+            }
+            report["samples"] = samplesJson;
+            std::ofstream(opts->reportPath) << report.dump(2);
+            std::cout << "\nRelatório salvo em " << opts->reportPath << "\n";
+        }
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "\nErro: " << e.what() << "\n";
+        return 3;
+    }
+}

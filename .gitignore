@@ -1,0 +1,16 @@
+# Build
+build/
+out/
+cmake-build-*/
+
+# IDEs
+.vs/
+.vscode/
+.idea/
+*.user
+CMakeUserPresets.json
+
+# Dados gerados pelo app
+ktn-data/
+*.csv
+gpu-report*.json

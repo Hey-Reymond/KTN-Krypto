@@ -1,0 +1,33 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar
+        run: cmake --preset windows-msvc
+      - name: Compilar
+        run: cmake --build --preset windows-msvc
+      - name: Testes
+        run: ctest --preset windows-msvc
+      - name: Publicar ktn_monitor.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: ktn_monitor-windows-x64
+          path: build/msvc/Release/ktn_monitor.exe
+
+  linux-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar
+        run: cmake --preset linux-dev
+      - name: Compilar
+        run: cmake --build --preset linux-dev
+      - name: Testes
+        run: ctest --preset linux-dev
