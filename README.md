@@ -69,13 +69,15 @@ ctest --preset windows-msvc
 
 O executável fica em `build\msvc\Release\ktn_monitor.exe`. O `.exe` pronto fica na aba **[Releases](https://github.com/Hey-Reymond/KTN-Krypto/releases)**: cada tag `v*` publica uma release automaticamente pelo GitHub Actions.
 
-## Usar o monitor (M1)
+## Usar o monitor
 
 ```powershell
-ktn_monitor.exe                          # GPU, faixas, ajuste atual e sensores a cada 500 ms
+ktn_monitor.exe                          # GPU, CPU/RAM/disco, sensores a cada 500 ms + veredito de gargalo
 ktn_monitor.exe --samples 20 --report gpu-report.json
 ktn_monitor.exe --interval 1000 --csv log.csv
 ```
+
+Ao terminar, o monitor mostra o **detector de gargalo (v1)**: se o limite está na GPU, na CPU (thread única ou todos os núcleos) ou em nada (limite de FPS/V-Sync), com alertas de VRAM, RAM, paginação, disco e thermal throttling. Rode com o jogo aberto em janela.
 
 O `--report` gera um JSON com tudo o que o driver expôs; é ele que confirma quais sensores funcionam na sua placa. Os dados do app ficam em `%LOCALAPPDATA%\KTN Krypto\` (inclui o `state.json` do watchdog).
 

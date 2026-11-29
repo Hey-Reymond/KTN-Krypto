@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/Types.hpp"
+#include "sensors/System.hpp"
 
 namespace ktn {
 
@@ -51,6 +52,9 @@ std::optional<HwinfoSnapshot> parseHwinfoSharedMemory(const uint8_t* data, size_
 // (0 = "GPU [#0]"). A ADL continua sendo a fonte principal do que ela expõe.
 // Retorna quantos campos foram preenchidos.
 int enrichTelemetry(const HwinfoSnapshot& snap, GpuTelemetry& t, int gpuOrdinal = 0);
+
+// Preenche clock efetivo médio, temperatura e thermal throttling da CPU [#0].
+int enrichSystem(const HwinfoSnapshot& snap, SystemTelemetry& t);
 
 // Acesso à memória compartilhada (somente Windows).
 class HwinfoSource {

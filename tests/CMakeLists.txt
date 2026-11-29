@@ -5,6 +5,8 @@ add_executable(ktn_tests
     TelemetryCsvTests.cpp
     CrashEventsTests.cpp
     HwinfoTests.cpp
+    BottleneckTests.cpp
+    SystemTests.cpp
 )
 target_link_libraries(ktn_tests PRIVATE ktn_core)
 

@@ -157,6 +157,33 @@ int enrichTelemetry(const HwinfoSnapshot& snap, GpuTelemetry& t, int gpuOrdinal)
     return filled;
 }
 
+int enrichSystem(const HwinfoSnapshot& snap, SystemTelemetry& t) {
+    std::vector<bool> isCpu(snap.sensors.size(), false);
+    for (size_t i = 0; i < snap.sensors.size(); ++i) isCpu[i] = lower(snap.sensors[i].name).rfind("cpu [#0]", 0) == 0;
+
+    int filled = 0;
+    bool throttleSeen = false, throttling = false;
+    for (const auto& r : snap.readings) {
+        if (r.sensorIndex >= snap.sensors.size() || !isCpu[r.sensorIndex]) continue;
+        const std::string label = lower(r.label);
+        if (r.type == HwinfoReadingType::Temperature &&
+            (label == "cpu package" || label == "cpu (tctl/tdie)" || label == "cpu die (average)" || label == "cpu (tdie)"))
+            filled += fill(t.cpuTemperatureC, r.value);
+        else if (r.type == HwinfoReadingType::Clock && label == "average effective clock")
+            filled += fill(t.cpuClockMHz, r.value);
+        else if (has(label, "thermal throttling") || has(label, "htc") || has(label, "prochot")) {
+            // Indicadores Sim/Não do HWiNFO: 1 = ativo.
+            throttleSeen = true;
+            throttling = throttling || r.value >= 0.5;
+        }
+    }
+    if (throttleSeen && !t.cpuThermalThrottling) {
+        t.cpuThermalThrottling = throttling;
+        ++filled;
+    }
+    return filled;
+}
+
 #if !defined(_WIN32)
 struct HwinfoSource::Impl {};
 HwinfoSource::HwinfoSource() : impl_(std::make_unique<Impl>()) {}
