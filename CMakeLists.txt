@@ -30,6 +30,13 @@ if(WIN32)
         GIT_SHALLOW FALSE)
     FetchContent_MakeAvailable(adl_sdk)
     set(KTN_ADL_INCLUDE_DIR "${adl_sdk_SOURCE_DIR}/include")
+
+    # Headers do Vulkan (ReBAR agora; stress test no M4). O loader vem com o driver.
+    FetchContent_Declare(vulkan_headers
+        GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+        GIT_TAG v1.3.299
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(vulkan_headers)
 endif()
 
 # --- Avisos e runtime --------------------------------------------------------
@@ -53,6 +60,8 @@ add_library(ktn_core STATIC
     src/sensors/Hwinfo.cpp
     src/sensors/System.cpp
     src/core/Bottleneck.cpp
+    src/platform/Smbios.cpp
+    src/platform/Rebar.cpp
     src/backends/BackendFactory.cpp
 )
 
@@ -61,8 +70,11 @@ if(WIN32)
         src/backends/adl/AdlBackend.cpp
         src/watchdog/CrashEventsWin.cpp
         src/sensors/HwinfoWin.cpp
-        src/sensors/SystemWin.cpp)
+        src/sensors/SystemWin.cpp
+        src/platform/SmbiosWin.cpp
+        src/platform/RebarWin.cpp)
     target_link_libraries(ktn_core PUBLIC wevtapi pdh)
+    target_link_libraries(ktn_core PRIVATE Vulkan::Headers)
     target_include_directories(ktn_core PRIVATE ${KTN_ADL_INCLUDE_DIR})
     target_compile_definitions(ktn_core PUBLIC KTN_HAS_ADL=1 WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()

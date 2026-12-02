@@ -21,6 +21,10 @@ TEST(classifica_eventos_de_crash) {
     CHECK(classifyEvent("Microsoft-Windows-WER-SystemErrorReporting", 1001) == CrashEventKind::BlueScreen);
     CHECK(classifyEvent("Microsoft-Windows-Kernel-Power", 41) == CrashEventKind::UnexpectedShutdown);
     CHECK(classifyEvent("EventLog", 6008) == CrashEventKind::UnexpectedShutdown);
+    CHECK(classifyEvent("Microsoft-Windows-WHEA-Logger", 19) == CrashEventKind::HardwareCorrected);
+    CHECK(classifyEvent("Microsoft-Windows-WHEA-Logger", 47) == CrashEventKind::HardwareCorrected);
+    CHECK(classifyEvent("Microsoft-Windows-WHEA-Logger", 18) == CrashEventKind::HardwareFatal);
+    CHECK(!classifyEvent("Microsoft-Windows-WHEA-Logger", 1).has_value());
     CHECK(!classifyEvent("Display", 4102).has_value());
     CHECK(!classifyEvent("Outro", 4101).has_value());
 }
@@ -29,6 +33,7 @@ TEST(consulta_xpath_contem_filtros_e_data) {
     const auto q = buildCrashQuery(1795961021);
     CHECK(q.find("Provider[@Name='Display'] and EventID=4101") != std::string::npos);
     CHECK(q.find("EventID=41)") != std::string::npos);
+    CHECK(q.find("Microsoft-Windows-WHEA-Logger'] and EventID=19") != std::string::npos);
     CHECK(q.find("@SystemTime>='2026-11-29T14:03:41.000Z'") != std::string::npos);
 }
 

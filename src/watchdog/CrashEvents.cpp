@@ -17,6 +17,10 @@ constexpr KnownEvent kKnown[] = {
     {"Microsoft-Windows-WER-SystemErrorReporting", 1001, CrashEventKind::BlueScreen},
     {"Microsoft-Windows-Kernel-Power", 41, CrashEventKind::UnexpectedShutdown},
     {"EventLog", 6008, CrashEventKind::UnexpectedShutdown},
+    {"Microsoft-Windows-WHEA-Logger", 17, CrashEventKind::HardwareCorrected},   // PCIe
+    {"Microsoft-Windows-WHEA-Logger", 19, CrashEventKind::HardwareCorrected},   // CPU (machine check)
+    {"Microsoft-Windows-WHEA-Logger", 47, CrashEventKind::HardwareCorrected},   // memória
+    {"Microsoft-Windows-WHEA-Logger", 18, CrashEventKind::HardwareFatal},
 };
 
 // Dias desde 1970-01-01 para uma data civil (algoritmo de Howard Hinnant).
@@ -103,6 +107,8 @@ const char* describe(CrashEventKind kind) {
         case CrashEventKind::DriverTimeout: return "Driver de vídeo parou de responder (TDR)";
         case CrashEventKind::BlueScreen: return "Tela azul (BugCheck)";
         case CrashEventKind::UnexpectedShutdown: return "Desligamento/reinício inesperado";
+        case CrashEventKind::HardwareCorrected: return "Erro de hardware corrigido (WHEA): CPU/RAM/PCIe no limite";
+        case CrashEventKind::HardwareFatal: return "Erro de hardware fatal (WHEA)";
     }
     return "Evento desconhecido";
 }

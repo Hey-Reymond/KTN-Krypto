@@ -31,6 +31,8 @@
 #include "core/Bottleneck.hpp"
 #include "core/TelemetryCsv.hpp"
 #include "core/Types.hpp"
+#include "platform/Rebar.hpp"
+#include "platform/Smbios.hpp"
 #include "sensors/Hwinfo.hpp"
 #include "sensors/System.hpp"
 #include "watchdog/CrashEvents.hpp"
@@ -287,7 +289,7 @@ int run(const Options& o) {
         std::string eventsError;
         const auto recentCrashes = queryCrashEvents(nowUnix() - 7 * 86400, eventsError);
         if (eventsError.empty()) {
-            std::cout << "[eventos] Crashes nos últimos 7 dias: " << recentCrashes.size() << "\n";
+            std::cout << "[eventos] Crashes e erros de hardware nos últimos 7 dias: " << recentCrashes.size() << "\n";
             printEvents(recentCrashes, 5);
         } else {
             std::cout << "[eventos] " << eventsError << "\n";
@@ -353,6 +355,33 @@ int run(const Options& o) {
                       << ", de uma geração anterior ao Polaris. O KTN Krypto suporta\n"
                       << "      Radeon RX 400/500 (Polaris) em diante. Sensores desta placa ainda não são lidos.\n";
             logLine("GPU não suportada: overdrive " + std::to_string(gpu.overdriveVersion));
+        }
+
+        // --- Plataforma: RAM/XMP e ReBAR ---------------------------------------
+        stage("lendo plataforma (SMBIOS, ReBAR)");
+        std::cout << "\nPlataforma:\n";
+        std::string smbiosError;
+        const auto smbios = readSmbios(smbiosError);
+        std::optional<MemoryReport> memReport;
+        if (smbios) {
+            if (!smbios->boardProduct.empty())
+                std::cout << "  Placa-mãe: " << smbios->boardManufacturer << " " << smbios->boardProduct << "\n";
+            for (const auto& m : smbios->modules)
+                std::cout << "  RAM " << (m.locator.empty() ? m.bankLocator : m.locator) << ": " << m.sizeMB / 1024 << " GB "
+                          << m.type << "  " << m.manufacturer << " " << m.partNumber << "  (rodando a "
+                          << m.configuredMTs << " MT/s)\n";
+            memReport = assessMemory(*smbios);
+            std::cout << "  " << memReport->headline << "\n";
+            if (!memReport->advice.empty()) std::cout << "    → " << memReport->advice << "\n";
+        } else {
+            std::cout << "  RAM: " << smbiosError << "\n";
+            logLine("smbios: " + smbiosError);
+        }
+        std::optional<RebarReport> rebar;
+        if (haveGpu) {
+            rebar = assessRebar(probeRebar(gpu));
+            std::cout << "  " << rebar->headline << "\n";
+            if (!rebar->advice.empty()) std::cout << "    → " << rebar->advice << "\n";
         }
 
         std::optional<GpuCapabilities> caps;
@@ -492,6 +521,22 @@ int run(const Options& o) {
             report["bottleneck"] = {{"verdict", toString(bottleneck.kind)}, {"headline", bottleneck.headline},
                                     {"evidence", bottleneck.evidence}, {"alerts", bottleneck.alerts},
                                     {"advice", bottleneck.advice}};
+            nlohmann::json platform = nlohmann::json::object();
+            if (smbios) {
+                nlohmann::json mods = nlohmann::json::array();
+                for (const auto& m : smbios->modules)
+                    mods.push_back({{"locator", m.locator}, {"size_mb", m.sizeMB}, {"type", m.type},
+                                    {"manufacturer", m.manufacturer}, {"part_number", m.partNumber},
+                                    {"speed_mts", m.speedMTs}, {"configured_mts", m.configuredMTs}});
+                platform["board"] = smbios->boardManufacturer + " " + smbios->boardProduct;
+                platform["memory_modules"] = mods;
+                platform["memory"] = {{"headline", memReport->headline}, {"advice", memReport->advice},
+                                      {"rated_mts", opt(memReport->ratedMTs)}, {"rated_source", memReport->ratedSource}};
+            } else {
+                platform["smbios_error"] = smbiosError;
+            }
+            if (rebar) platform["rebar"] = {{"headline", rebar->headline}, {"advice", rebar->advice}};
+            report["platform"] = platform;
             report["hwinfo"] = hwinfoOk ? nlohmann::json("conectado") : nlohmann::json(hwinfoError);
             report["crash_events_7d"] = eventsError.empty() ? eventsJson(recentCrashes) : nlohmann::json(eventsError);
             std::ofstream(opts->reportPath) << report.dump(2);

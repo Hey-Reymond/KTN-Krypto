@@ -6,6 +6,8 @@
 //   TDR ........ Display / 4101          "o driver de vídeo parou de responder e se recuperou"
 //   Tela azul .. WER-SystemErrorReporting / 1001   (BugCheck)
 //   Queda ...... Kernel-Power / 41 e EventLog / 6008  (reinício sem desligamento normal)
+//   WHEA ....... WHEA-Logger / 17, 19, 47 (corrigido) e 18 (fatal): erro de hardware na
+//                CPU, RAM ou PCIe. Aparece com CPU/RAM no limite, muitas vezes ANTES de travar.
 
 #include <cstdint>
 #include <optional>
@@ -18,7 +20,9 @@ namespace ktn {
 enum class CrashEventKind {
     DriverTimeout,       // TDR: driver de vídeo travou e foi reiniciado pelo Windows
     BlueScreen,          // BugCheck (tela azul)
-    UnexpectedShutdown   // travou e foi reiniciado/desligado na força, ou queda de energia
+    UnexpectedShutdown,  // travou e foi reiniciado/desligado na força, ou queda de energia
+    HardwareCorrected,   // WHEA corrigido: instabilidade silenciosa (CPU/RAM/PCIe)
+    HardwareFatal        // WHEA fatal: o sistema caiu por erro de hardware
 };
 
 struct CrashEvent {

@@ -7,6 +7,8 @@ add_executable(ktn_tests
     HwinfoTests.cpp
     BottleneckTests.cpp
     SystemTests.cpp
+    SmbiosTests.cpp
+    RebarTests.cpp
 )
 target_link_libraries(ktn_tests PRIVATE ktn_core)
 
